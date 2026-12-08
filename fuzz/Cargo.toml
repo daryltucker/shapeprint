@@ -1,0 +1,75 @@
+# Coverage-guided fuzzing for shapeprint — a SEPARATE crate, deliberately.
+#
+# Isolation is the point: this crate is nightly-only (libFuzzer needs
+# nightly), and it must never touch the stable build, the MSRV-1.85 job, or
+# the published static binary. Three mechanisms enforce that:
+#   1. `fuzz/rust-toolchain.toml` pins nightly — scoped to this directory by
+#      its location; the repository root has NO toolchain file.
+#   2. The empty `[workspace]` table below makes this its own workspace root,
+#      so cargo tooling that walks manifests never folds it into another
+#      build graph.
+#   3. The root `Cargo.toml` excludes `/fuzz`, so `cargo package` never
+#      sweeps it into the publishable tarball (CI asserts the file list).
+#
+# Run targets from this directory:
+#   cargo +nightly fuzz run <target> corpus/<target> seeds/<target> -- [flags]
+# (after `mkdir -p corpus/<target>` once — libFuzzer requires the corpus dir
+# to exist; new coverage entries land in the FIRST dir, the runtime one, and
+# the tracked seeds dir is left untouched. Bare `cargo fuzz run <target>`
+# also works: cargo-fuzz then creates and uses corpus/<target> alone, with no
+# seeds.)
+#
+# NOTE ON .gitignore: the canonical `cargo fuzz init` template ships a nested
+# fuzz/.gitignore that ignores `corpus` (runtime-corpus churn). This repo
+# tracks the SEEDS under fuzz/seeds/ deliberately — shipped infrastructure —
+# and the root whitelist .gitignore denies fuzz/target/, fuzz/artifacts/, and
+# fuzz/corpus/. One ignore law per repo; no nested file.
+[package]
+name = "shapeprint-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+# The targets serialize profiler output to cover the Serialize surface; it is
+# already in the tree via shapeprint, so this adds no new supply-chain risk
+# beyond what the library ships.
+serde_json = "1"
+shapeprint = { path = ".." }
+
+# Each fuzz target is a declared bin: fuzz_targets/ is not one of cargo's
+# auto-discovery directories, and `cargo fuzz run <name>` builds via --bin.
+[[bin]]
+name = "profile_json"
+path = "fuzz_targets/profile_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "read_bounded_line"
+path = "fuzz_targets/read_bounded_line.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "jsonl_line"
+path = "fuzz_targets/jsonl_line.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "deep_nesting"
+path = "fuzz_targets/deep_nesting.rs"
+test = false
+doc = false
+bench = false
+
+# Owns this crate: see isolation note (2) above.
+[workspace]

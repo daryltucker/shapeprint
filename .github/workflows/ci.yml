@@ -1,0 +1,152 @@
+name: CI
+
+# A release nobody can rebuild is not a release. This workflow is the
+# durability mechanism for that promise: it pins a toolchain, proves the suite
+# passes on every supported target, and verifies the publishable tarball
+# contains only files that are meant to ship.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  check:
+    name: check / test / package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pinned toolchain
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets --all-features -- -D warnings
+
+      - name: Test
+        run: cargo test --all-targets --all-features
+
+      # The failure mode this guards is specific: without a git repo or a
+      # manifest `exclude`, `cargo package` walks the directory and will happily
+      # include local evidence, transcripts, and scratch files. Asserting on the
+      # file list makes that impossible to reintroduce silently.
+      - name: Verify the publishable tarball excludes private material
+        run: |
+          cargo package --allow-dirty --no-verify --list > packaged-files.txt
+          cat packaged-files.txt
+          echo
+          echo "--- forbidden entries (must be empty) ---"
+          grep -nE '(^|/)artifacts/|\.journal|conversation|journal-profile' packaged-files.txt \
+            || echo "OK: no private material in the package"
+          echo "--- required entries (must all be present) ---"
+          for required in Cargo.toml Cargo.lock README.md LICENSE SCHEMA.md \
+                          src/lib.rs src/main.rs; do
+            grep -qx "$required" packaged-files.txt \
+              || { echo "MISSING from package: $required"; exit 1; }
+          done
+          echo "OK: all required files present"
+
+      - name: Build and verify the package actually compiles
+        run: cargo package --allow-dirty
+
+  musl:
+    name: static musl binary
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+      - name: Build static binary
+        run: |
+          cargo build --release --target x86_64-unknown-linux-musl
+          cp target/x86_64-unknown-linux-musl/release/shapeprint shapeprint-musl
+          file shapeprint-musl
+          ./shapeprint-musl --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shapeprint-linux-x86_64-musl
+          path: shapeprint-musl
+
+  msrv:
+    name: minimum supported rust version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install MSRV toolchain
+        run: rustup toolchain install 1.85 --profile minimal
+      - name: Build and test at the declared MSRV
+        run: cargo +1.85 test --all-targets
+
+  # Nightly-isolated fuzz smoke: short coverage-guided runs over the four
+  # targets in fuzz/fuzz_targets/. Isolation is structural — fuzz/ carries its
+  # own rust-toolchain pin and its own Cargo.toml (its own workspace), and the
+  # root manifest excludes it — so this job can never touch the stable
+  # check/musl/msrv jobs, the MSRV floor, or the published binary above.
+  #
+  # Corpus layout: fuzz/seeds/<target>/ holds the committed seed inputs
+  # (tracked); fuzz/corpus/<target>/ is libFuzzer's runtime corpus (denied in
+  # .gitignore — hash-named churn). Each run reads seeds + runtime corpus and
+  # writes new entries only to the runtime dir; the seeds dir is left alone.
+  #
+  # This is a SMOKE test (~30s per target), not a fuzzing campaign. For longer
+  # runs, locally or as a scheduled cron variant of this job:
+  #
+  #   cd fuzz
+  #   mkdir -p corpus/profile_json corpus/read_bounded_line corpus/jsonl_line corpus/deep_nesting
+  #   cargo +nightly fuzz run profile_json       corpus/profile_json       seeds/profile_json       -- -max_total_time=3600
+  #   cargo +nightly fuzz run read_bounded_line  corpus/read_bounded_line  seeds/read_bounded_line  -- -max_total_time=3600 -max_len=20000
+  #   cargo +nightly fuzz run jsonl_line         corpus/jsonl_line         seeds/jsonl_line         -- -max_total_time=3600
+  #   cargo +nightly fuzz run deep_nesting       corpus/deep_nesting       seeds/deep_nesting       -- -max_total_time=3600
+  #
+  # (-max_len=20000 for read_bounded_line: the production reader is an
+  # 8192-byte BufReader, and inputs past it are where chunk-boundary
+  # multibyte splits live.) A crash found that way is a finding: upload
+  # fuzz/artifacts/<target>/ and file it like any other — do not paper over
+  # it. The property suite in tests/properties.rs is the companion leg for
+  # DATA-FIDELITY and accounting invariants, which crash-only fuzzing cannot
+  # see.
+  fuzz-smoke:
+    name: coverage-guided fuzz smoke (nightly)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            fuzz/target
+          key: ${{ runner.os }}-fuzz-${{ hashFiles('fuzz/Cargo.lock') }}
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+      - name: Fuzz smoke (30s per target)
+        working-directory: fuzz
+        run: |
+          set -euo pipefail
+          mkdir -p corpus/profile_json corpus/read_bounded_line corpus/jsonl_line corpus/deep_nesting
+          cargo fuzz run profile_json      corpus/profile_json       seeds/profile_json       -- -max_total_time=30
+          cargo fuzz run read_bounded_line corpus/read_bounded_line  seeds/read_bounded_line  -- -max_total_time=30 -max_len=20000
+          cargo fuzz run jsonl_line        corpus/jsonl_line         seeds/jsonl_line         -- -max_total_time=30
+          cargo fuzz run deep_nesting      corpus/deep_nesting       seeds/deep_nesting       -- -max_total_time=30

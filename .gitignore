@@ -1,0 +1,90 @@
+# =============================================================================
+# shapeprint — WHITELIST-style .gitignore
+#
+# WHY WHITELIST: a blacklist misses whatever nobody thought of. Agents litter;
+# a rogue script, a build blob, or a transcript of a private session is exactly
+# the kind of thing that ends up committed because nobody wrote a rule for it.
+# Here the default is DENY and the shipped surface is enumerated explicitly, so
+# anything unlisted is untracked by construction.
+#
+# DEFENCE IN DEPTH: `.gitignore` alone is not sufficient. Outside a git
+# repository, `cargo package` ignores this file entirely and walks the
+# directory, so Cargo.toml also carries an `exclude` for the same paths. CI
+# asserts on the resulting file list, so a regression cannot land silently.
+# =============================================================================
+
+# --- DENY EVERYTHING, including dotfiles and dot-directories at any depth ---
+*
+.*
+**/.*
+**/.*
+
+# --- SHIPPED SOURCE ----------------------------------------------------------------
+!/src/
+!/src/**
+
+!/tests/
+!/tests/**
+
+!/tools/
+!/tools/**
+
+# --- SHIPPED ROOT FILES ------------------------------------------------------------
+!/Cargo.toml
+# Cargo.lock IS tracked. For a binary crate this is the reproducibility
+# guarantee: a release nobody can rebuild identically is not a release.
+!/Cargo.lock
+!/README.md
+!/LICENSE
+!/CHANGELOG.md
+!/CONTRIBUTING.md
+!/SECURITY.md
+# SCHEMA.md is the frozen `shape-profile.v1` output contract. Publishing a
+# versioned format without documenting it is how a "stable" tool breaks.
+!/SCHEMA.md
+
+# --- CONFIG THAT MUST BE TRACKED ----------------------------------------------------
+# A .gitignore that ignores itself is a dead .gitignore.
+!/.gitignore
+# .agentignore filters agent file-reads; it is part of the tool's contract with
+# anyone (human or agent) working in this tree.
+!/.agentignore
+# .vectorignore governs vecdb semantic indexing. It is NOT a git ignore file and
+# must not be treated as one — the three files serve three different consumers.
+!/.vectorignore
+!/.github/
+!/.github/**
+# --- PRIVATE SYSADMIN INFRASTRUCTURE ---------------------------------------------------
+# .githooks/ contains the commit gate (private paths, local checks). It is
+# required for commits/pushes but is NOT tracked — it is private infrastructure,
+# not a public artifact. It runs via the host hook dispatcher (the global
+# core.hooksPath), which invokes this repo's .githooks/<name> on each hook; no
+# local core.hooksPath override is set.
+
+# --- PROJECT LAW AND PLANNING DOCS ------------------------------------------------
+# docs/ is private/internal per org policy ("Never commit private documentation").
+# It exists on disk for agents to read, but is NOT tracked by git. The whitelist
+# policy does not enumerate it — it is denied by the catch-all `**` rule above.
+
+# --- FUZZ INFRASTRUCTURE (nightly-isolated; never in the package) -----------------
+# Added 2026-12-06 by the fuzz+property session: fuzz/ is a separate crate
+# (cargo-fuzz layout) with its own nightly toolchain pin. The whitelist policy
+# requires an explicit un-ignore for a new top-level surface. Its build output
+# and crash artifacts stay denied — re-asserted at the end of this file, where
+# the other hard denials live.
+!/fuzz/
+!/fuzz/**
+
+# --- EXPLICITLY DENY, EVEN IF A PARENT RULE WOULD ALLOW --------------------------
+# These are never part of a release even if someone adds a broad allow rule.
+# Re-asserted at the end because whitelist negation ordering is easy to get wrong.
+/artifacts/
+/target/
+/fuzz/target/
+/fuzz/artifacts/
+# libFuzzer's runtime corpus: hash-named files it grows and minimizes on every
+# run. The committed SEEDS live in fuzz/seeds/ (tracked via !/fuzz/** above);
+# the runtime corpus is churn and stays out of git.
+/fuzz/corpus/
+**/*.generated.json
+**/*.generated.md

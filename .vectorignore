@@ -1,0 +1,66 @@
+# =============================================================================
+# shapeprint — .vectorignore
+#
+# WHAT THIS IS: controls which files vecdb embeds for semantic search when
+# indexing this project. It is NOT a git ignore file — `.gitignore` decides what
+# is tracked, this decides what gets embedded. A file can be tracked and still
+# be correctly excluded from the vector index.
+#
+# Rationale for the split: vectors should cover current code and current prose.
+# Anything machine-generated is regenerated on demand and carries no signal, so
+# embedding it dilutes every future retrieval with noise that looks like a hit.
+# =============================================================================
+
+# --- Build output: enormous, regenerable, zero semantic value ----------------
+target/
+**/target/
+
+# --- Local tool state ------------------------------------------------------
+.vecdb/
+.ivaldi/
+
+# --- Generated profiles of real payloads -------------------------------------
+# These are evidence about specific data, not documentation. They are large,
+# they change every time the input changes, and an embedded copy would become a
+# stale near-duplicate of whatever the source data already produced.
+artifacts/
+**/*.profile.json
+**/*.profile.jsonl
+
+# --- Fixtures --------------------------------------------------------------
+# Byte-exact fixtures exist to be read by the test that pins a boundary
+# condition. Their exact content is the specification; a vector embedding of a
+# fixture is neither readable nor trustworthy as a summary of intent.
+tests/fixtures/
+# The fuzz seed corpus is the same class: byte-exact inputs (including
+# boundary-straddling multibyte fixtures) that libFuzzer consumes verbatim.
+fuzz/corpus/
+
+# --- Third-party dependency source ------------------------------------------
+# Vendored or cached upstream source is not this project's knowledge.
+**/vendor/
+**/.cargo/registry/
+
+# --- vecdb-curator 2026-12-06 ---
+# Preventive: the static musl release binary (the artifact the README tells
+# users to install) is a binary blob — embeddings cannot use it. It is not
+# committed today; this rule exists so that it never silently becomes so.
+*.musl
+# Preventive: node_modules-like junk. No Node toolchain in this repo today.
+node_modules/
+# NOTE (operator policy, do not "fix"): docs/** — including historical planning
+# docs — is intentionally NOT excluded above. Vectors must serve current AND
+# historic information; documentation history is embedding-worthy. Source,
+# tests, CI config, and Cargo metadata are likewise all ingestible. Only
+# machine-generated artifacts are excluded.
+#
+# Real payloads are evidence — cite them by path, never embed them. The
+# patterns below keep raw payload files and derived profile outputs out of the
+# vector index; .agentignore enforces the same rule for what agents read.
+**/*.payload.json
+**/*.payload.jsonl
+#
+# Consumer note (the header above is not wrong, only brief): the three ignore
+# files are NOT interchangeable — .gitignore decides what git tracks, this
+# file decides what vecdb embeds, .agentignore decides what agents read.
+# Full statement: .agentignore's header.

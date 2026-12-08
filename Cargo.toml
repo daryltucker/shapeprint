@@ -1,0 +1,55 @@
+[package]
+name = "shapeprint"
+version = "0.0.1"
+edition = "2024"
+# Edition 2024 requires Rust 1.85+. Declaring it is what makes the MSRV claim
+# in README checkable by a caller instead of a guess. Bump deliberately, never
+# incidentally: this crate promises a stable single-file artifact.
+rust-version = "1.85"
+description = "Bounded-memory loss-aware JSON and JSONL structural profiler"
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/daryltucker/shapeprint"
+homepage = "https://github.com/daryltucker/shapeprint"
+# `documentation` is deliberately omitted. This crate is distributed from GitHub
+# Releases rather than crates.io, so a docs.rs URL would be a dead link. Build
+# the docs yourself with `cargo doc --open`.
+keywords = ["json", "jsonl", "schema", "profiler", "streaming", "ndjson"]
+categories = ["command-line-utilities", "development-tools::profiling"]
+# Belt-and-braces with .gitignore. `cargo package` honours `exclude` even when
+# it is not consulting git (e.g. when packaging from a tarball), so private
+# material under excluded paths is kept out at the manifest layer too — defence
+# in depth.
+# `/fuzz` is excluded for a different reason: it is a separate nightly-only
+# crate (cargo-fuzz layout) that must never enter the package, the stable
+# build graph, or the MSRV job — see fuzz/Cargo.toml's isolation note.
+exclude = ["/artifacts", "/target", "/.github/workflows/*.yml.orig", "/fuzz"]
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "shapeprint"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.5", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"
+# Property-based testing for tests/properties.rs and the read_bounded_line
+# unit properties in src/lib.rs. Version choice is MSRV-driven, not casual:
+# proptest 1.12.0 declares rust-version 1.88, above this crate's 1.85 floor,
+# so the ceiling keeps the MSRV job buildable. Dev-only — the shipped static
+# binary never contains it. Widen when proptest ships an 1.85-compatible line.
+proptest = ">=1.11.0, <1.12.0"
+
+[profile.release]
+# The artifact is meant to be copied into ~/.local/bin and run. Size and build
+# time matter far less than a binary that starts instantly and streams.
+lto = true
+codegen-units = 1
+strip = true

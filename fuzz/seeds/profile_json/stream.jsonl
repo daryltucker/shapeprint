@@ -1,0 +1,4 @@
+{"a":1}
+{"a":null,"b":[1,"two",false]}
+not-json
+{"c":{"d":{"e":3}}}

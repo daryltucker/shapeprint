@@ -1,0 +1,87 @@
+name: Release
+
+# Cutting a release is one tag push. Everything else — build, static link,
+# checksum, attach — happens here, so the artifact in the release is produced by
+# the same toolchain and the same source that CI already verified.
+#
+# The alternative is building binaries by hand, which is how a published
+# artifact drifts from its repository: the tag says one thing, the binary says
+# another, and nothing notices until someone reports a crash.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: build and publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+
+      - uses: Swatinem/rust-cache@v2
+
+      # The gate. A release that skips the suite is a release of a commit that
+      # CI has not blessed, which defeats the point of running CI at all.
+      - name: Test
+        run: cargo test --all-targets --locked
+
+      - name: Lint
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Verify formatting
+        run: cargo fmt --all --check
+
+      - name: Build static binary
+        run: |
+          cargo build --release --locked --target x86_64-unknown-linux-musl
+          cp target/x86_64-unknown-linux-musl/release/shapeprint \
+             shapeprint-linux-x86_64-musl
+          chmod +x shapeprint-linux-x86_64-musl
+
+      # A release binary that cannot identify itself is not verifiable. Assert
+      # the built artifact actually runs and reports the tag's version, rather
+      # than trusting that the build produced the right file.
+      - name: Smoke-test the artifact
+        run: |
+          file shapeprint-linux-x86_64-musl
+          ./shapeprint-linux-x86_64-musl --version
+          ./shapeprint-linux-x86_64-musl --version \
+            | grep -q "${GITHUB_REF_NAME#v}"
+          echo '{"probe":1}' | ./shapeprint-linux-x86_64-musl - > /dev/null
+          echo "artifact is static and functional"
+
+      - name: Checksum
+        run: |
+          sha256sum shapeprint-linux-x86_64-musl > shapeprint-linux-x86_64-musl.sha256
+          cat shapeprint-linux-x86_64-musl.sha256
+
+      - name: Attach to the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            --title "${GITHUB_REF_NAME}" \
+            --generate-notes \
+            --verify-tag \
+            shapeprint-linux-x86_64-musl \
+            shapeprint-linux-x86_64-musl.sha256 \
+          || gh release upload "${GITHUB_REF_NAME}" \
+            --clobber \
+            shapeprint-linux-x86_64-musl \
+            shapeprint-linux-x86_64-musl.sha256
+
+      - name: Confirm the release is reachable
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view "${GITHUB_REF_NAME}" --json tagName,url,assets \
+            --jq '"release \(.tagName)\n\(.url)\nassets: " + ([.assets[].name] | join(", "))'

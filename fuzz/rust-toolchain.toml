@@ -1,0 +1,9 @@
+# Nightly, scoped to fuzz/ ONLY — by this file's location.
+#
+# cargo-fuzz/libFuzzer requires nightly (-C passes, sanitizer plumbing).
+# The repository root deliberately has NO rust-toolchain file: the stable
+# check/musl jobs, the MSRV-1.85 job, and the published build all run on the
+# default stable toolchain and must never be forced onto nightly by this
+# directory. Never move this file to the root.
+[toolchain]
+channel = "nightly"
